@@ -1,8 +1,8 @@
 // Shift-Log offline support.
 // Keeps the app files on the phone so the page opens with no signal.
 // With signal it fetches fresh files first, so updates still come through.
-const CACHE = 'shiftlog-v1';
-const FILES = ['./', 'index.html', 'products.js', 'home.js', 'crane.js'];
+const CACHE = 'shiftlog-v2';
+const FILES = ['./', 'index.html', 'products.js', 'home.js', 'crane.js', 'dashboard.js', 'moved.js', 'backupfix.js', 'tripsheet.js'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(
