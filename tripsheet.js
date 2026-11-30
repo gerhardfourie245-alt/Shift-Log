@@ -1,10 +1,12 @@
-// Shift-Log add-on: address box, time stamp, N.T. (no transport charged), Trip sheet view + search.
+// Shift-Log add-on (v2): address box, time stamp, N.T. (no transport charged), Trip sheet view + search.
+// v2 changes: time uses two dropdowns (no Chrome clock dialog); "Truck was empty" fixes for a stale load.
 // Load AFTER all other scripts: <script src="tripsheet.js"></script> as the last script line before </body>.
 // To remove it, delete that one line. Your saved data is not touched.
 (function () {
   const $ = (id) => document.getElementById(id);
   let mode = "home", nt = false, touched = false;
   const nowHM = () => new Date().toTimeString().slice(0, 5);
+  const two = (n) => String(n).padStart(2, "0");
 
   const hist = $("historyList").closest(".card");
 
@@ -18,9 +20,34 @@
     '<label>Time leaving</label><input type="time" id="evTime">' +
     '<div id="ntWrap"><label>Transport</label><div class="toggle-row">' +
     '<button class="tog on" id="ntYes" onclick="trNtSet(false)">Charged</button>' +
-    '<button class="tog" id="ntNo" onclick="trNtSet(true)">No transport (N.T.)</button></div></div>';
+    '<button class="tog" id="ntNo" onclick="trNtSet(true)">No transport (N.T.)</button></div></div>' +
+    '<button class="small-btn" style="margin-top:14px" onclick="trEmptyNow()">Truck is actually empty (clear old load)</button>';
   $("evInv").after(box);
+
+  // ---- time: two dropdowns instead of the Chrome clock dialog (the dialog was cut off on this phone) ----
+  const SEL = "flex:1;padding:12px;font-size:18px;font-weight:bold;border-radius:6px;" +
+    "background:var(--input-bg);color:var(--text-color);border:2px solid var(--input-border);";
+  let ho = "", mo = "";
+  for (let i = 0; i < 24; i++) ho += '<option value="' + two(i) + '">' + two(i) + "</option>";
+  for (let i = 0; i < 60; i++) mo += '<option value="' + two(i) + '">' + two(i) + "</option>";
+  const tw = document.createElement("div");
+  tw.className = "toggle-row";
+  tw.innerHTML = '<select id="evHH" style="' + SEL + '">' + ho + '</select><select id="evMM" style="' + SEL + '">' + mo + "</select>";
+  $("evTime").style.display = "none";
+  $("evTime").after(tw);
+  function syncSel() {
+    const p = ($("evTime").value || nowHM()).split(":");
+    $("evHH").value = p[0];
+    $("evMM").value = p[1];
+  }
+  function selChange() {
+    $("evTime").value = $("evHH").value + ":" + $("evMM").value;
+    touched = true;
+  }
+  $("evHH").addEventListener("change", selChange);
+  $("evMM").addEventListener("change", selChange);
   $("evTime").addEventListener("input", () => (touched = true));
+  syncSel();
 
   window.trNtSet = function (v) {
     nt = v;
@@ -57,6 +84,11 @@
     });
     return m;
   }
+  function held(e) {
+    const m = pcs(e);
+    const t = Object.keys(m).filter((n) => m[n] > 0).map((n) => m[n] + " × " + n).join(", ");
+    return t || pal(e) + " pallets";
+  }
   function what(i) {
     const prev = events[i - 1], cur = events[i];
     const a = pcs(prev), b = pcs(cur), off = [], on = [];
@@ -73,6 +105,17 @@
     if (!t && dp < 0) t = "Loaded: " + -dp + " pallet" + (dp < -1 ? "s" : "");
     return t;
   }
+  function clearLoad(k) {
+    const e = events[k];
+    e.truckP = 0;
+    e.trailerP = 0;
+    e.cargo = [];
+  }
+  function refresh() {
+    persistEvents();
+    if (typeof renderStatus === "function") renderStatus();
+    if (typeof renderHistory === "function") renderHistory();
+  }
 
   let shown = [];
   function trRender() {
@@ -88,12 +131,16 @@
     if (q) shown.reverse();
     let h = "", nts = 0;
     shown.forEach((i) => {
-      const e = events[i];
+      const e = events[i], w = what(i);
       if (e.nt) nts++;
       h += '<div class="est-row"><span><b>' + esc(e.time || "--:--") + "</b>" + (q ? " · " + esc(e.date || "") : "") +
         (e.inv ? " · Inv " + esc(e.inv) : "") + (e.nt ? " · <b>N.T.</b>" : "") +
         '<span class="mix">' + esc(e.addr || "(no address)") + "</span>" +
-        '<span class="mix">' + esc(what(i)) + "</span></span><span>" +
+        '<span class="mix">' + esc(w) + "</span>" +
+        (i > 0 && w.indexOf("Off:") === 0
+          ? '<button class="small-btn" style="margin:8px 0 0 0" onclick="trEmpty(' + i + ')">Truck was empty</button>'
+          : "") +
+        "</span><span>" +
         '<button class="small-btn" style="margin:0 6px 6px 0" onclick="trEdit(' + i + ')">Edit</button>' +
         '<button class="small-btn" style="margin:0" onclick="trNT(' + i + ')">N.T.</button></span></div>';
     });
@@ -112,6 +159,30 @@
     persistEvents(); fillAddr(); trRender();
   };
   window.trNT = function (i) { events[i].nt = !events[i].nt; persistEvents(); trRender(); };
+
+  // Fix an old stop: the truck was really empty before this one, so clear the earlier (stale) load
+  window.trEmpty = function (i) {
+    const p = events[i - 1];
+    if (!p) return;
+    if (!confirm("Was the truck empty before this stop?\n\nThis clears the earlier load (" + held(p) +
+      "), so it no longer shows as Off here and the km up to this stop count as empty.")) return;
+    clearLoad(i - 1);
+    refresh();
+    trRender();
+  };
+  // Before loading: the app thinks something is still on the truck, but it is empty
+  window.trEmptyNow = function () {
+    const l = events[events.length - 1];
+    if (!l || (pal(l) === 0 && !Object.keys(pcs(l)).length)) {
+      alert("The app already shows the truck as empty.");
+      return;
+    }
+    if (!confirm("The app thinks the truck still carries: " + held(l) + ".\n\nClear it and mark the truck empty?")) return;
+    clearLoad(events.length - 1);
+    persistEvents();
+    location.reload();
+  };
+
   window.trCopy = function () {
     const txt = shown.map((i) => {
       const e = events[i];
@@ -154,6 +225,7 @@
     if (stop) {
       $("evAddr").value = "";
       $("evTime").value = nowHM();
+      syncSel();
       touched = false;
       trNtSet(false);
     }
