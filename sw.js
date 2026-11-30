@@ -1,7 +1,8 @@
 // Shift-Log offline support.
 // Keeps the app files on the phone so the page opens with no signal.
 // With signal it fetches fresh files first, so updates still come through.
-const CACHE = 'shiftlog-v2';
+// v3: always asks the server for the newest file (skips Chrome's own short-term cache).
+const CACHE = 'shiftlog-v3';
 const FILES = ['./', 'index.html', 'products.js', 'home.js', 'crane.js', 'dashboard.js', 'moved.js', 'backupfix.js', 'tripsheet.js'];
 
 self.addEventListener('install', (e) => {
@@ -33,7 +34,7 @@ self.addEventListener('fetch', (e) => {
           if (r && !done) { done = true; resolve(r); }
         });
       }, 3000);
-      fetch(req)
+      fetch(req, { cache: 'no-cache' })
         .then((res) => {
           clearTimeout(timer);
           if (res && res.ok) {
